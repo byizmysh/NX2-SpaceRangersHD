@@ -149,7 +149,14 @@ An earlier console build reached the main menu, created a campaign and ran the t
 
 [Build instructions](BUILD.md) · [Third-party notices](licenses/NOTICE.md)
 
-## Libraries
+## Authors and libraries
+
+- **[pakompom](https://github.com/pakompom)** created the original [Free Pascal port](https://github.com/pakompom/SpaceRangersHD_FPC/tree/eab557a7544925639817cb74ff496639aacc560e) that this Switch 2 version builds on.
+- **Dmitri Gusarov** led the design and development of [Space Rangers 2](https://www.mobygames.com/game/19891/space-rangers-2-dominators/credits/windows/) at Elemental Games. Yury Nesterenko wrote the script. Ivan Magazinnikov and Anton Mikhailov led quest writing.
+- **SNK Games, Elemental Games and Katauri Interactive** developed [Space Rangers HD](https://store.steampowered.com/app/214730/). Bogdan Lvov directed the HD artwork, Yuri Dzhul designed planetary maps, and Nikita Maloletkov and Denis Liganov created music and sound. [Full game credits](https://www.mobygames.com/game/94269/space-rangers-hd-a-war-apart/credits/windows/)
+- **[byizmysh](https://github.com/byizmysh)** adapted the port for Switch 2 and built the installer.
+
+### Libraries
 
 | Library | License |
 | --- | --- |

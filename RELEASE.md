@@ -4,7 +4,7 @@ Play Space Rangers HD: A War Apart on Switch 2 with an ARM64 homebrew build that
 
 **Download `NX2-SpaceRangersHD-v0.5.zip` from the release assets.** You need a Switch 2 homebrew environment that supports libounce and your own Steam installation of app 214730, build 20648864. The ZIP contains the NRO and setup tools. It does not contain Steam game data.
 
-[Installation and controls](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md) · [Build guide](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/BUILD.md) · [Libraries and licenses](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md#libraries)
+[Installation and controls](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md) · [Build guide](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/BUILD.md) · [Authors and libraries](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md#authors-and-libraries)
 
 ## Included in 0.5
 
