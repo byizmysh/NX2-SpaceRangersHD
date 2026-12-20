@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Linux x86_64. Run from an empty directory with no spaces in the path.
 set -euo pipefail
 HERE=$(cd -- "$(dirname -- "$0")" && pwd)

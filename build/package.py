@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Package a verified version 0.5 NRO. No source game folder or profile is used."""
 import argparse
 import hashlib
@@ -8,16 +9,17 @@ import struct
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "NX2-SpaceRangetsHD-v0.5"
+NAME = "NX2-SpaceRangersHD-v0.5"
 APP = "SpaceRangersHD.nro"
-DOCS = "README.md RELEASE.md BUILD.md ICON.md LICENSE prepare.py steam-214730.json nro.json".split()
+DOCS = "README.md RELEASE.md BUILD.md ICON.md LICENSE LICENSING.md prepare.py steam-214730.json nro.json".split()
 BUILD = """package.py icon.jpg rebuild.sh sdk.sh env.sh verify.py verification.txt
 switch2.patch test-save.c test-sdmc.cpp test-pointer.c test-packages.cpp file-test.cpp
 mock/switch.h mock/switch2/services/nmouse.h check-data.sh data-check.txt""".split()
 NOTICES = """FPC-LGPL.txt FPC-port-MIT.txt FPC-runtime.txt MatrixGame.txt NOTICE.md OKGF.txt
 README.ijg SDL2.txt Sokol.txt Xvid.txt libjpeg-turbo.md libnx-ISC.txt libogg.txt libounce-ISC.txt
 libpng.txt libvorbis.txt mesa-license.rst mimalloc-MIT.txt paszlib.txt spacerangershd-fpc-fixes.txt
-zlib-license.txt zlib.txt""".split()
+zlib-license.txt zlib.txt FPC-supplement.txt GCC-GPL-3.0.txt GCC-runtime-exception.txt
+libjpeg-turbo-neon.txt libvorbis-lpc.txt Mesa-components.txt newlib.txt""".split()
 
 def require(ok, msg):
     if not ok:
@@ -35,7 +37,8 @@ def checked(path, payload):
     io, il, no, nl = struct.unpack_from("<4Q",data,pos+8)
     require(data[pos+io:pos+io+il] == (ROOT / "build/icon.jpg").read_bytes(), "Invalid icon")
     nacp = data[pos+no:pos+no+nl]
-    require(nacp.split(b"\0",1)[0] == b"NX2-SpaceRangetsHD", "Wrong NACP title")
+    titles = [nacp[i:i+512].split(b"\0",1)[0] for i in range(0,0x3000,0x300)]
+    require(titles[0] and all(t == b"NX2-SpaceRangersHD" for t in titles if t), "Wrong NACP title")
     require(nl == 16384 and nacp[0x3060:0x3070].split(b"\0")[0] == b"0.5", "Wrong NACP version")
     return data
 

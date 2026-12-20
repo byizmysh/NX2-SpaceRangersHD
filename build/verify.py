@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Check the binaries from a patched FPC checkout. Run inside the extracted port."""
 import hashlib
 import os
@@ -48,7 +49,7 @@ check(io==56 and il>0 and nro[end+io:end+io+2]==b'\xff\xd8','JPEG')
 check(no==io+il and nl==16384 and end+no+nl==len(nro) and rl==0,'NACP layout')
 check(nro[end+no:]==(folder/'Rangers.nacp').read_bytes(),'NACP bytes')
 title=nro[end+no:end+no+512].split(b'\0')[0].decode()
-check(title == 'NX2-SpaceRangetsHD','title')
+check(title == 'NX2-SpaceRangersHD','title')
 check(nro[end+no+0x3060:end+no+0x3070].split(b'\0')[0]==b'0.5','NACP version')
 check(nro[end+io:end+io+il] == (Path(__file__).parent/'icon.jpg').read_bytes(),'custom icon')
 header=tool('readelf','-h',elf)

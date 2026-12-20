@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 // Run from a temporary POSIX directory containing a synthetic sdmc: volume.
 // The user profile in this test must be a scratch directory.
 #include <CFile.hpp>

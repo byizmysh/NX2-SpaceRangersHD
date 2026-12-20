@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Linux. Build two stand-alone tests from the patched MatrixGame source.
 set -euo pipefail
 if [[ $# != 2 ]]; then

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Prepare your own Steam copy of Space Rangers HD for Switch 2. Requires Python 3.9 or later."""
 import argparse
 import hashlib

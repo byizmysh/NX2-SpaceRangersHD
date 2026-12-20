@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Host-only test for filtering, resynchronisation and summing HID motion. */
 #include <assert.h>
 #include <string.h>

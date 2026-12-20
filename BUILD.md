@@ -1,4 +1,4 @@
-# Building NX2-SpaceRangetsHD 0.5
+# Building NX2-SpaceRangersHD 0.5
 
 This repository ships a patch against pinned upstream sources. You can build the application without game data. Running the game and testing its data archives require your own Steam files.
 
@@ -77,12 +77,12 @@ python3 "$repo/build/package.py" \
   ./dist --report current-build.txt
 ```
 
-The output is `dist/NX2-SpaceRangetsHD-v0.5.zip` and its `.zip.sha256` file. The packager uses an explicit list of files. It checks the NRO header, build ID, checksum, icon and version. The report and NRO manifest inside the ZIP reflect your build. A fresh build can have a different ELF build ID and SHA-256 even with identical game code. Omit `--report` only when packaging the exact binary matching the repository manifest.
+The output is `dist/NX2-SpaceRangersHD-v0.5.zip` and its `.zip.sha256` file. The packager uses an explicit list of files. It checks the NRO header, build ID, checksum, icon and version. The report and NRO manifest inside the ZIP reflect your build. A fresh build can have a different ELF build ID and SHA-256 even with identical game code. Omit `--report` only when packaging the exact binary matching the repository manifest.
 
 To verify a release archive on Linux, open its output folder and run
 
 ```bash
-sha256sum -c NX2-SpaceRangetsHD-v0.5.zip.sha256
+sha256sum -c NX2-SpaceRangersHD-v0.5.zip.sha256
 ```
 
 Keep Steam content, saves, device logs and private settings out of source control and release uploads.

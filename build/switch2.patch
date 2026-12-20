@@ -1,3 +1,7 @@
+NX2-SpaceRangersHD 0.5 | Switch 2 changes by byizmysh | 2026-12-20
+Original NX2 additions are licensed under GPL-2.0-or-later.
+Upstream context retains its original terms. See LICENSING.md.
+
 --- a/tools/targets.py
 +++ b/tools/targets.py
 @@ -81,6 +81,8 @@
@@ -154,7 +158,7 @@
          if obsolete.resolve() != response_path.resolve():
              obsolete.unlink()
      nacp = binary / "Rangers.nacp"
-+    title = "NX2-SpaceRangetsHD"
++    title = "NX2-SpaceRangersHD"
 +    icon = ROOT / "platform/switch/icon.jpg"
      stamp = BuildStamp(work / "package.stamp")
      package_signature = json.dumps(

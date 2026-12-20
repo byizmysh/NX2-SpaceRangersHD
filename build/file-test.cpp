@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <MatrixPlatform/File.hpp>
 #include <array>
 #include <cassert>

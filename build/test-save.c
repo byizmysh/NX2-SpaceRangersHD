@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Compile with save.c and GNU ld --wrap to test the SD failure paths. */
 #include <assert.h>
 #include <errno.h>
