@@ -1,0 +1,25 @@
+MatrixGame: opening sdmc:/switch/SpaceRangersHD/game/DATA/robots.pkg read-only
+MatrixGame: mounted sdmc:/switch/SpaceRangersHD/game/DATA/robots.pkg (2151 entries)
+PASS package mounted despite simulated stat EIO, host reader intact
+PASS sdmc: game/user, relative and absolute files, 2151 robot resources, 512803072 decoded bytes
+OK "PQI.pkg" 605 39889214
+OK "Sound.pkg" 310 63140881
+OK "WSE.pkg" 56 51187999
+OK "arcade.pkg" 212 75026416
+OK "background.pkg" 30 172765426
+OK "common.pkg" 1890 680550030
+OK "english.pkg" 34 7197477
+OK "forms.pkg" 1919 420117582
+OK "items.pkg" 1045 131452349
+OK "locations.pkg" 149 698388609
+OK "mainmenu.pkg" 23 329953044
+OK "music.pkg" 79 328645662
+OK "questsEng.pkg" 81 20623806
+OK "questsRus.pkg" 80 19879710
+OK "robots.pkg" 2151 512803072
+OK "russian.pkg" 34 6704331
+OK "scripts.pkg" 40 1591942
+OK "ships.pkg" 307 541046681
+OK "voicesEng.pkg" 42 5814198
+OK "voicesRus.pkg" 42 5415832
+20 packages, 9129 resources, 4112194261 bytes decoded

@@ -1,0 +1,1029 @@
+--- a/tools/targets.py
++++ b/tools/targets.py
+@@ -81,6 +81,8 @@
+     def __post_init__(self) -> None:
+         if self.target not in TARGETS:
+             raise ValueError(f"Unsupported target: {self.target}")
++        if self.target == "switch" and self.sdl_renderer:
++            raise ValueError("The Switch 2 release requires MatrixGame and GLES3.")
+         if self.target == "switch" and self.lto:
+             raise ValueError("Switch currently links native ELF objects; omit --lto.")
+         if self.windows_arch is not None and (
+@@ -102,7 +104,7 @@
+ 
+     @property
+     def matrix(self) -> bool:
+-        return self.target != "switch" and not self.sdl_renderer
++        return not self.sdl_renderer
+ 
+     @property
+     def cpu(self) -> str:
+@@ -147,6 +149,8 @@
+     @property
+     def profile(self) -> str:
+         profile = ("release" if self.release else "debug") + ("-lto" if self.lto else "")
++        if self.target == "switch" and self.matrix:
++            return profile + "-matrix"
+         return profile + ("-sdl" if self.sdl_renderer and self.target != "switch" else "")
+ 
+     @property
+--- a/tools/switch.py
++++ b/tools/switch.py
+@@ -1,4 +1,4 @@
+-"""Nintendo Switch homebrew build using FPC LLVM and devkitPro/libnx."""
++"""Nintendo Switch homebrew build using FPC LLVM and devkitPro/libounce."""
+ 
+ import json
+ import os
+@@ -15,10 +15,12 @@
+     require_tool,
+     run_step,
+ )
+-from targets import PACKAGE_VERSION, ROOT, BuildConfig
++from targets import ROOT, BuildConfig
++
++PACKAGE_VERSION = "0.5"
+ 
+ # Select devkitA64's PIC multilib consistently for compilation and linking.
+-MACHINE_FLAGS = ("-fPIE", "-march=armv8-a+crc+crypto", "-mtune=cortex-a57", "-mtp=soft")
++MACHINE_FLAGS = ("-fPIE", "-mcpu=cortex-a78c+crypto", "-mtp=soft")
+ C_FLAGS = (
+     "-O2",
+     "-g",
+@@ -27,14 +29,15 @@
+     *MACHINE_FLAGS,
+     "-ftls-model=local-exec",
+     "-D__SWITCH__",
++    "-D__SWITCH2__",
+ )
+ 
+ 
+ def sdk_root() -> Path:
+     root = Path(os.environ.get("DEVKITPRO", "/opt/devkitpro"))
+-    if not (root / "libnx/switch.specs").is_file():
++    if not (root / "libounce/switch.specs").is_file():
+         raise FileNotFoundError(
+-            "Install devkitPro switch-dev and Switch portlibs; set DEVKITPRO if needed."
++            "Install ounce-devkit and Switch portlibs; set DEVKITPRO if needed."
+         )
+     os.environ.setdefault("DEVKITPRO", str(root))
+     return root
+@@ -98,7 +101,7 @@
+                 gcc,
+                 *C_FLAGS,
+                 "-D_GNU_SOURCE",
+-                f"-I{sdk}/libnx/include",
++                f"-I{sdk}/libounce/include",
+                 "-c",
+                 rtl / f"switch/{name}.c",
+                 "-o",
+@@ -142,7 +145,7 @@
+     native = build_native(
+         config,
+         "-DBUILD_SHARED_LIBS=OFF",
+-        f"-DCMAKE_TOOLCHAIN_FILE={sdk}/cmake/Switch.cmake",
++        f"-DCMAKE_TOOLCHAIN_FILE={sdk}/libounce/cmake/Switch2.cmake",
+         rebuild=rebuild,
+     )
+     # NROs contain no ELF/DWARF sections for the runtime line-info reader.
+@@ -154,6 +157,7 @@
+             compiler,
+             *flags,
+             *game_flags,
++            *(["-dMATRIX_HOSTED"] if config.matrix else []),
+             "-gw3",
+             "-Cn",
+             f"-FU{units}",
+@@ -172,8 +176,9 @@
+             [
+                 gcc,
+                 *C_FLAGS,
+-                f"-I{sdk}/libnx/include",
++                f"-I{sdk}/libounce/include",
+                 f"-I{sdk}/portlibs/switch/include/SDL2",
++                *(["-DSR_MATRIX"] if config.matrix else []),
+                 "-c",
+                 source,
+                 "-o",
+@@ -182,12 +187,14 @@
+             rebuild,
+         )
+         native_objects.append(obj)
+-    # Extend FPC's link recipe with native dependencies. Its search paths,
+-    # {$linklib} entries, machine flags and explicit -k options stay intact.
++    # Keep FPC object order and dependencies, replacing its Switch 1 flags below.
+     link_command, response_path = pascal_link_command(
+         binary / "ppas.sh",
+         work,
+-        ("sr_gpu", "EGL", "glapi", "drm_nouveau", "jpeg", "png", "z", "stdc++", "pthread"),
++        (
++            *(("MatrixHosted",) if config.matrix else ()),
++            "EGL", "jpeg", "png", "z", "stdc++", "pthread",
++        ),
+     )
+     objects = [
+         (work / arg).resolve()
+@@ -198,9 +205,10 @@
+         raise RuntimeError("FPC did not write its Switch object list.")
+     elf = binary / "Rangers.elf"
+     sdk_libraries = [
+-        sdk / "libnx/switch.specs",
+-        sdk / "libnx/switch.ld",
+-        *sorted((sdk / "libnx/lib").glob("*.a")),
++        sdk / "libounce/switch.specs",
++        sdk / "libounce/switch.ld",
++        *sorted((sdk / "libounce/lib").glob("*.a")),
++        *sorted((sdk / "portlibs/switch2/lib").glob("*.a")),
+         *sorted((sdk / "portlibs/switch/lib").glob("*.a")),
+         *sorted((sdk / "devkitA64/aarch64-none-elf/lib/pic").glob("*.a")),
+         # Also track archives supplied by Pascal units outside the SDK.
+@@ -221,7 +229,11 @@
+             *link_command[1:],
+             f"-Wl,-Map,{binary}/Rangers.map",
+         ],
+-        [*objects, *native_objects, native / "libsr_gpu.a", *sdk_libraries],
++        [
++            *objects, *native_objects, native / "libsr_gpu.a",
++            *([native / "libMatrixHosted.a"] if config.matrix else []),
++            *sdk_libraries,
++        ],
+         [elf],
+         rebuild,
+     )
+@@ -231,12 +243,14 @@
+         if obsolete.resolve() != response_path.resolve():
+             obsolete.unlink()
+     nacp = binary / "Rangers.nacp"
++    title = "NX2-SpaceRangetsHD"
++    icon = ROOT / "platform/switch/icon.jpg"
+     stamp = BuildStamp(work / "package.stamp")
+     package_signature = json.dumps(
+         [
+-            PACKAGE_VERSION,
++            PACKAGE_VERSION, title,
+             content_state(
+-                [elf, Path(__file__), sdk / "tools/bin/elf2nro", sdk / "tools/bin/nacptool"]
++                [elf, icon, Path(__file__), sdk / "tools/bin/elf2nro", sdk / "tools/bin/nacptool"]
+             ),
+         ]
+     )
+@@ -248,14 +262,14 @@
+                 [
+                     sdk / "tools/bin/nacptool",
+                     "--create",
+-                    "Space Rangers HD",
++                    title,
+                     "SpaceRangersHD_FPC contributors",
+                     PACKAGE_VERSION,
+                     nacp,
+                 ],
+             )
+             run_step(
+-                work, "nro", [sdk / "tools/bin/elf2nro", elf, config.artifact, f"--nacp={nacp}"]
++                work, "nro", [sdk / "tools/bin/elf2nro", elf, config.artifact, f"--nacp={nacp}", f"--icon={icon}"]
+             )
+     return config.artifact
+ 
+@@ -279,6 +293,14 @@
+             if arg.startswith("@"):
+                 response_path = work / arg[1:]
+                 response = shlex.split(response_path.read_text())
++                # The FPC target still emits the first Switch specs and A57 flags.
++                sdk = sdk_root()
++                for arg in (f"-specs={sdk}/libnx/switch.specs", f"-L{sdk}/libnx/lib",
++                            "-march=armv8-a+crc+crypto", "-mtune=cortex-a57", "-lnx"):
++                    response.remove(arg)
++                response = [f"-specs={sdk}/libounce/switch.specs", "-mcpu=cortex-a78c+crypto",
++                            f"-L{sdk}/libounce/lib", f"-L{sdk}/portlibs/switch2/lib", *response]
++                response.insert(response.index("-lm"), "-lounce")
+                 # Keep the native libraries in FPC's rescan group, since SDL,
+                 # the codecs and the game may reference one another.
+                 end = response.index("-Wl,--end-group")
+--- a/platform/switch/main.c
++++ b/platform/switch/main.c
+@@ -1,6 +1,6 @@
+ #include <switch.h>
+ #include <errno.h>
+-#include <malloc.h>
++#include <switch2/memory/heap.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/stat.h>
+@@ -24,10 +24,29 @@
+ }
+ 
+ void sr_switch_memory_status(uint64_t *capacity, uint64_t *available) {
+-    extern char *fake_heap_start, *fake_heap_end;
+-    struct mallinfo info = mallinfo();
+-    *capacity = (uintptr_t)fake_heap_end - (uintptr_t)fake_heap_start;
+-    *available = *capacity > (uint64_t)info.uordblks ? *capacity - info.uordblks : 0;
++    *capacity = heapGetTotalSize();
++    *available = heapGetFreeSize();
++}
++
++static int no_data(const char *path) {
++    fprintf(stderr, "Missing game data: %s (%s)\n", path, strerror(errno));
++    fsync(fileno(stderr));
++    if (consoleInit(NULL)) {
++        PadState pad;
++        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
++        padInitializeDefault(&pad);
++        printf("\n  Space Rangers HD / Switch 2\n\n  Cannot open %s\n"
++               "  Use prepare.py with the Steam installation.\n"
++               "  Expected directory: sdmc:/switch/SpaceRangersHD/game/\n"
++               "  Press + or B to exit.\n", path);
++        while (appletMainLoop()) {
++            padUpdate(&pad);
++            if (padGetButtonsDown(&pad) & (HidNpadButton_Plus | HidNpadButton_B)) break;
++            consoleUpdate(NULL);
++        }
++        consoleExit(NULL);
++    }
++    return 1;
+ }
+ 
+ int main(int argc, char **argv) {
+@@ -42,9 +61,24 @@
+     }
+     setvbuf(stdout, NULL, _IONBF, 0);
+     setvbuf(stderr, NULL, _IONBF, 0);
+-    if (chdir("sdmc:/switch/SpaceRangersHD/game") != 0) {
+-        fprintf(stderr, "Cannot open sdmc:/switch/SpaceRangersHD/game: %s\n", strerror(errno));
+-        return 1;
++#ifdef SR_MATRIX
++    const char *profile = "GLES3 + MatrixGame";
++#else
++    const char *profile = "SDL 2D";
++#endif
++    fprintf(stderr, "Switch 2 / %s / heap %lu MiB free of %lu MiB\n",
++            profile, heapGetFreeSize() >> 20, heapGetTotalSize() >> 20);
++    if (chdir("sdmc:/switch/SpaceRangersHD/game") != 0)
++        return no_data("game/");
++    const char *required[] = {"INSTALL.TXT", "CFG.TXT", "CFG/Main.dat",
++                              "DATA/common.pkg", "DATA/mainmenu.pkg", "DATA/robots.pkg"};
++    for (unsigned i = 0; i < sizeof(required) / sizeof(*required); ++i) {
++        struct stat st;
++        if (stat(required[i], &st)) return no_data(required[i]);
++        if (!S_ISREG(st.st_mode) || st.st_size == 0) {
++            errno = EINVAL;
++            return no_data(required[i]);
++        }
+     }
+     /* Keep the load address beside crash logs for offline ELF symbolization. */
+     fprintf(stderr, "Space Rangers HD: module=%p\n", _start);
+--- a/platform/switch/input.c
++++ b/platform/switch/input.c
+@@ -1,6 +1,10 @@
+ #include <switch.h>
+ #include <SDL.h>
+ #include <math.h>
++
++void sr_mouse_toggle(int w, int h);
++void sr_mouse_reset(void);
++bool sr_mouse_motion(double *dx, double *dy);
+ 
+ static PadState pad;
+ static bool initialized, quitting;
+@@ -102,6 +106,7 @@
+     update_buttons(window, 0, now, lround(cursor_x), lround(cursor_y));
+     SDL_zero(clicks);
+     scroll = 0;
++    sr_mouse_reset();
+ }
+ 
+ static double axis(int value) {
+@@ -172,10 +177,26 @@
+     int width, height, x, y;
+     SDL_GetWindowSize(window, &width, &height);
+     SDL_GetMouseState(&x, &y);
+-    if (dx || dy) {
++    if (width <= 0 || height <= 0) return;
++    if (down & HidNpadButton_StickL) {
++        release_buttons(window, now);
++        blocked_buttons |= buttons;
++        sr_mouse_toggle(width, height);
++        return;
++    }
++    double mx, my;
++    if (sr_mouse_motion(&mx, &my)) {
++        // Use pad transitions for clicks, so A/B and triggers share drag state.
++        if (buttons & HidNpadButton_ZR) buttons |= HidNpadButton_A;
++        if (buttons & HidNpadButton_R) buttons |= HidNpadButton_B;
++        if (down & HidNpadButton_ZR) down |= HidNpadButton_A;
++        if (down & HidNpadButton_R) down |= HidNpadButton_B;
++        buttons &= ~(HidNpadButton_ZR | HidNpadButton_R);
++    }
++    if (dx || dy || mx || my) {
+         double speed = (buttons & HidNpadButton_ZL) ? 180 : 850;
+-        cursor_x = fmin(fmax(cursor_x + dx * speed * elapsed, 0), width - 1);
+-        cursor_y = fmin(fmax(cursor_y + dy * speed * elapsed, 0), height - 1);
++        cursor_x = fmin(fmax(cursor_x + mx + dx * speed * elapsed, 0), width - 1);
++        cursor_y = fmin(fmax(cursor_y + my + dy * speed * elapsed, 0), height - 1);
+         x = lround(cursor_x);
+         y = lround(cursor_y);
+         SDL_WarpMouseInWindow(window, x, y);
+--- /dev/null
++++ b/platform/switch/pointer.c
+@@ -0,0 +1,71 @@
++/* Right Joy-Con 2 movement. The ordinary pad path remains usable without Nmouse. */
++#include <switch.h>
++#include <switch2/services/nmouse.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static bool registered, enabled, have_sample;
++static HidNmouseHandle last;
++static u64 serial;
++
++static void stop_mouse(void) {
++    if (registered && R_SUCCEEDED(hidFinalizeNmouse()))
++        registered = false;
++    enabled = have_sample = false;
++}
++
++void sr_mouse_toggle(int w, int h) {
++    if (enabled) {
++        enabled = have_sample = false;
++        fprintf(stderr, "Joy-Con pointer off\n");
++        return;
++    }
++    if (!registered) {
++        Result rc = hidInitializeNmouse(NULL, 0, w, h, HidNmousePointerType_Default);
++        if (R_FAILED(rc)) {
++            fprintf(stderr, "Nmouse unavailable (%08x), left stick active\n", rc);
++            return;
++        }
++        registered = true;
++        atexit(stop_mouse);
++    }
++    enabled = true;
++    have_sample = false;
++    fprintf(stderr, "Joy-Con pointer on (right sensor, ZR/R)\n");
++}
++
++void sr_mouse_reset(void) { have_sample = false; }
++
++bool sr_mouse_motion(double *dx, double *dy) {
++    *dx = *dy = 0;
++    if (!enabled) return false;
++    HidNmouseHandle handles[2];
++    s32 count = 0;
++    if (R_SUCCEEDED(hidGetNmouseHandles(handles, 2, HidNpadIdType_No1, &count))) {
++        for (s32 i = 0; i < count; ++i) {
++            u32 type = 0;
++            if (R_FAILED(hidGetNmouseTypeSet(handles[i], &type)) ||
++                !(type & HidNmouseType_JoyRight)) continue;
++            HidNmouseStateWithDelta samples[16];
++            size_t n = 0;
++            if (R_FAILED(hidGetNmouseStatesWithDelta(handles[i], samples, 16, &n)) || !n)
++                break;
++            /* Buffered samples are newest first. Flush stale motion on reconnect,
++             * initial activation or keyboard return. Never apply a sample twice. */
++            if (have_sample && last.handle == handles[i].handle &&
++                samples[0].sampling_number >= serial) {
++                for (size_t j = 0; j < n && samples[j].sampling_number > serial; ++j) {
++                    *dx += samples[j].delta_x;
++                    *dy += samples[j].delta_y;
++                }
++            }
++            last = handles[i];
++            serial = samples[0].sampling_number;
++            have_sample = true;
++            return true;
++        }
++    }
++    have_sample = false;
++    return false;
++}
+--- a/platform/GameSystem.pas
++++ b/platform/GameSystem.pas
+@@ -526,7 +526,7 @@
+   // The Windows startup report already supplies product/build registry data.
+   Result := 'Windows';
+ {$ELSEIF Defined(SWITCH)}
+-  Result := 'Nintendo Switch (OS version unavailable)';
++  Result := 'Nintendo Switch 2 (libounce)';
+ {$ELSEIF Defined(FPC_WASM_EMSCRIPTEN)}
+   Result := 'WebAssembly browser (host OS unavailable)';
+ {$ELSE}
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -142,7 +142,13 @@
+ target_link_libraries(sr_gpu PRIVATE sr_image sr_video)
+ 
+ if(RANGERS_MATRIX)
+-  if(NOT TARGET SDL2::SDL2)
++  if(NINTENDO_SWITCH2)
++    # The upstream Switch SDL .pc embeds /opt and Switch 1 flags.
++    add_library(SDL2::SDL2 STATIC IMPORTED)
++    set_target_properties(SDL2::SDL2 PROPERTIES
++      IMPORTED_LOCATION "${DEVKITPRO}/portlibs/switch/lib/libSDL2.a"
++      INTERFACE_INCLUDE_DIRECTORIES "${DEVKITPRO}/portlibs/switch/include/SDL2")
++  elseif(NOT TARGET SDL2::SDL2)
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2>=2.26)
+     add_library(SDL2::SDL2 ALIAS PkgConfig::SDL2)
+@@ -177,13 +183,16 @@
+     target_link_options(sr_gpu PRIVATE -static-libstdc++)
+   elseif(ANDROID)
+     target_link_libraries(sr_gpu PRIVATE GLESv3 EGL log android)
++  elseif(NINTENDO_SWITCH2)
++    target_link_libraries(sr_gpu PRIVATE EGL)
+   elseif(NOT EMSCRIPTEN AND NOT APPLE)
+     find_package(OpenGL REQUIRED)
+     target_link_libraries(sr_gpu PRIVATE OpenGL::GL)
+   endif()
+ 
+   if(NOT
+-     (ANDROID
++     (NINTENDO_SWITCH2
++      OR ANDROID
+       OR EMSCRIPTEN
+       OR CMAKE_SYSTEM_NAME STREQUAL "iOS"))
+     add_executable(sr_gpu_test EXCLUDE_FROM_ALL gpu/tests/screen.cpp)
+--- a/native/gpu/sr_gpu.c
++++ b/native/gpu/sr_gpu.c
+@@ -4,6 +4,11 @@
+ #if defined(_WIN32)
+ #define COBJMACROS
+ #define SOKOL_D3D11
++#elif defined(__SWITCH2__)
++#include <GLES3/gl3.h>
++#define SOKOL_GLES3
++#define SOKOL_EXTERNAL_GL_LOADER
++#define _SOKOL_GL_HAS_TEXSTORAGE (1)
+ #elif defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+ #define SOKOL_GLES3
+ #else
+@@ -275,6 +280,8 @@
+ const char *sr_gpu_backend(void) {
+ #if defined(__EMSCRIPTEN__)
+     return "WebGL 2";
++#elif defined(__SWITCH2__)
++    return "OpenGL ES 3 / OunceVK";
+ #elif defined(__ANDROID__)
+     return "OpenGL ES 3";
+ #else
+@@ -378,7 +385,7 @@
+ 
+ void sr_device_shutdown_graphics(void) {
+ #if defined(SOKOL_GLES3)
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(__SWITCH2__)
+     const bool lost = SDL_GL_GetCurrentContext() != context;
+ #else
+     const bool lost = SDL_AtomicSet(&context_lost, 0) != 0;
+--- a/native/matrix/MatrixLib/Platform/src/File.cpp
++++ b/native/matrix/MatrixLib/Platform/src/File.cpp
+@@ -6,6 +6,10 @@
+ #include <stdexcept>
+ #include <system_error>
+ #include <utility>
++#if defined(__SWITCH__) && defined(__SWITCH2__)
++#include <switch.h>
++#include <cstdio>
++#endif
+ #ifdef _WIN32
+ #include <windows.h>
+ #else
+@@ -78,6 +82,11 @@
+     mutable std::mutex mutex;
+     ~Impl() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+ #else
++#ifdef __SWITCH2__
++    // newlib/devoptab has no pread or pwrite. Keep seek and all partial
++    // transfers indivisible with respect to other users of this descriptor.
++    mutable std::mutex cursorMutex;
++#endif
+     int handle = -1;
+     ~Impl() { if (handle != -1) ::close(handle); }
+ #endif
+@@ -100,10 +109,23 @@
+     if (impl_->handle == INVALID_HANDLE_VALUE) fail("Open file");
+ #else
+     (void)share; // POSIX has no mandatory Windows share-mode equivalent.
+-    int flags = (impl_->writable ? O_RDWR : O_RDONLY) | O_CLOEXEC;
++    int flags = impl_->writable ? O_RDWR : O_RDONLY;
++#ifndef __SWITCH2__
++    flags |= O_CLOEXEC;
++#endif
+     if (mode == OpenMode::Create) flags |= O_CREAT | O_TRUNC;
+     impl_->handle = ::open(path.c_str(), flags, 0666);
++#if defined(__SWITCH__) && defined(__SWITCH2__)
++    if (impl_->handle == -1) {
++        const int error = errno;
++        const auto result = fsdevGetLastResult();
++        std::fprintf(stderr, "MatrixGame: open %s flags=%d errno=%d fsdev=0x%08x\n",
++                     path.c_str(), flags, error, unsigned(result));
++        throw std::system_error(error, std::generic_category(), "Open file " + path.native());
++    }
++#else
+     if (impl_->handle == -1) fail("Open file");
++#endif
+ #endif
+ }
+ bool File::isOpen() const noexcept { return bool(impl_); }
+@@ -150,6 +172,9 @@
+     std::lock_guard lock(impl_->mutex);
+     LARGE_INTEGER position; position.QuadPart = static_cast<LONGLONG>(offset);
+     if (!SetFilePointerEx(impl_->handle, position, nullptr, FILE_BEGIN)) fail("Seek file");
++#elif defined(__SWITCH2__)
++    std::lock_guard lock(impl_->cursorMutex);
++    if (::lseek(impl_->handle, static_cast<off_t>(offset), SEEK_SET) == -1) fail("Seek file");
+ #endif
+     while (!bytes.empty()) {
+         const auto chunk = std::min<std::size_t>(bytes.size(), 1u << 30);
+@@ -157,7 +182,11 @@
+         DWORD got = 0;
+         if (!ReadFile(impl_->handle, bytes.data(), static_cast<DWORD>(chunk), &got, nullptr)) fail("Read file");
+ #else
++#ifdef __SWITCH2__
++        const auto got = ::read(impl_->handle, bytes.data(), chunk);
++#else
+         const auto got = pread(impl_->handle, bytes.data(), chunk, static_cast<off_t>(offset));
++#endif
+         if (got < 0) { if (errno == EINTR) continue; fail("Read file"); }
+ #endif
+         if (!got) throw std::runtime_error("Unexpected end of file");
+@@ -176,6 +205,9 @@
+     std::lock_guard lock(impl_->mutex);
+     LARGE_INTEGER position; position.QuadPart = static_cast<LONGLONG>(impl_->position);
+     if (!SetFilePointerEx(impl_->handle, position, nullptr, FILE_BEGIN)) fail("Seek file");
++#elif defined(__SWITCH2__)
++    std::lock_guard lock(impl_->cursorMutex);
++    if (::lseek(impl_->handle, static_cast<off_t>(impl_->position), SEEK_SET) == -1) fail("Seek file");
+ #endif
+     while (!bytes.empty()) {
+         const auto chunk = std::min<std::size_t>(bytes.size(), 1u << 30);
+@@ -183,7 +215,11 @@
+         DWORD wrote = 0;
+         if (!WriteFile(impl_->handle, bytes.data(), static_cast<DWORD>(chunk), &wrote, nullptr)) fail("Write file");
+ #else
++#ifdef __SWITCH2__
++        const auto wrote = ::write(impl_->handle, bytes.data(), chunk);
++#else
+         const auto wrote = pwrite(impl_->handle, bytes.data(), chunk, static_cast<off_t>(impl_->position));
++#endif
+         if (wrote < 0) { if (errno == EINTR) continue; fail("Write file"); }
+ #endif
+         if (!wrote) throw std::runtime_error("File write made no progress");
+--- a/native/matrix/MatrixLib/Platform/src/Paths.cpp
++++ b/native/matrix/MatrixLib/Platform/src/Paths.cpp
+@@ -7,7 +7,7 @@
+ #include <shlobj.h>
+ #include <memory>
+ #include <system_error>
+-#else
++#elif !defined(__SWITCH2__)
+ #include <pwd.h>
+ #include <unistd.h>
+ #include <vector>
+@@ -15,7 +15,7 @@
+ #endif
+ 
+ namespace Matrix::IO {
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(__SWITCH2__)
+ namespace {
+ std::filesystem::path environmentPath(const char* name) {
+     const char* value = std::getenv(name);
+@@ -49,6 +49,9 @@
+     if (FAILED(result)) throw std::system_error(static_cast<int>(result), std::system_category(), "Resolve Documents");
+     const auto data = std::filesystem::path(raw) / component;
+     return {data, data / "Cache"};
++#elif defined(__SWITCH2__)
++    const auto data = std::filesystem::path("sdmc:/switch/SpaceRangersHD/user") / component;
++    return {data, data / "Cache"};
+ #elif defined(__APPLE__)
+     const auto library = homeDirectory() / "Library";
+     return {library / "Application Support" / component, library / "Caches" / component};
+--- a/native/matrix/MatrixLib/Base/CFile.cpp
++++ b/native/matrix/MatrixLib/Base/CFile.cpp
+@@ -4,6 +4,7 @@
+ #include "CException.hpp"
+ #include <MatrixPlatform/Text.hpp>
+ #include <algorithm>
++#include <cstdio>
+ #include <limits>
+ 
+ namespace Base {
+@@ -35,24 +36,48 @@
+     std::replace(text.begin(), text.end(), '\\', '/');
+     return IO::pathFromUtf8(text);
+ }
+-fs::path under(const fs::path& root, const fs::path& path) { return path.is_absolute() ? path : root / path; }
++// devkitA64 uses POSIX filesystem syntax. The devoptab volume prefix
++// already names an absolute path, even if std::filesystem calls it relative.
++bool rooted(const fs::path& path) {
++#ifdef __SWITCH2__
++    if (path.native().starts_with("sdmc:/")) return true;
++#endif
++    return path.is_absolute();
++}
++fs::path absoluteRoot(const fs::path& path) {
++    return rooted(path) ? path : fs::absolute(path);
++}
++fs::path under(const fs::path& root, const fs::path& path) {
++    return rooted(path) ? path : root / path;
++}
+ template <class F> decltype(auto) translated(F&& f) {
+     try { return f(); }
+     catch (const std::exception& e) { ERROR_S(fromUtf8(e.what())); }
+ }
+ fs::path dataRoot(const fs::path& directory) {
+     if (directory.empty()) throw std::invalid_argument("Empty asset root");
+-    auto path = IO::resolveExisting(fs::absolute(directory));
++    auto path = IO::resolveExisting(absoluteRoot(directory));
+     if (path.empty() || !fs::is_directory(path)) throw std::runtime_error("Asset root is not a directory");
+     return path;
+ }
+ fs::path writeRoot(const fs::path& directory) {
+     if (directory.empty()) throw std::invalid_argument("Empty write root");
+-    return fs::absolute(directory).lexically_normal();
++    return absoluteRoot(directory).lexically_normal();
+ }
+ void loadPackages(Mounts& target) {
+     std::vector<Matrix::Assets::Package> loaded;
+     for (const auto& path : target.pending) {
++#ifdef __SWITCH2__
++        // On sdmc the package name is known and the volume is case-insensitive.
++        // Skip fsdev_stat, which would open the same archive yet another time.
++        if (path.native().starts_with("sdmc:/")) {
++            std::fprintf(stderr, "MatrixGame: opening %s read-only\n", path.c_str());
++            loaded.emplace_back(path);
++            std::fprintf(stderr, "MatrixGame: mounted %s (%zu entries)\n",
++                         path.c_str(), loaded.back().entries().size());
++            continue;
++        }
++#endif
+         const auto resolved = IO::resolveExisting(path);
+         if (resolved.empty()) throw std::runtime_error("Package not found: " + IO::pathToUtf8(path));
+         loaded.emplace_back(resolved);
+@@ -126,7 +151,7 @@
+         const auto& root = mode == IO::OpenMode::Read ? mounts().data : mounts().write;
+         const auto requested = under(root, path);
+         const auto resolved = IO::resolveExisting(requested);
+-        if (mode == IO::OpenMode::Read && resolved.empty() && !path.is_absolute()) {
++        if (mode == IO::OpenMode::Read && resolved.empty() && !rooted(path)) {
+             for (const auto& package : mounts().packages) {
+                 auto stream = package.open(toUtf8(name_));
+                 if (stream) { packed_ = std::move(stream); opens_ = 1; return; }
+@@ -188,7 +213,7 @@
+                 if (!found.empty() && fs::is_regular_file(found)) { out = candidate + parameters; return true; }
+             }
+         }
+-        if (file.is_absolute()) return false;
++        if (rooted(file)) return false;
+         for (const auto& candidate : candidates) for (const auto& package : mounts().packages) {
+             if (package.contains(toUtf8(candidate))) { out = candidate + parameters; return true; }
+         }
+--- a/source/game/MatrixSession.pas
++++ b/source/game/MatrixSession.pas
+@@ -127,7 +127,7 @@
+     Options: TMatrixOptions;
+     Failure: TGameExceptionReport;
+     NextProgressTick: QWord;
+-    Suspended, Closing, DisplayChanged, ResetPending: Boolean;
++    Suspended, Closing, DisplayChanged, ResetPending, FrameLogged: Boolean;
+   end;
+ 
+   {$IF (SizeOf(TMatrixLaunch) <> 16 + 10 * SizeOf(Pointer)) or (SizeOf(TMatrixPlatform) <> 16 + 4 * SizeOf(Pointer))}
+@@ -408,6 +408,11 @@
+       CheckGameSoundFailure(SoundManager.DirectSound);
+     end;
+     GameScene.Present(CurrentSession.Options.Brightness, CurrentSession.Options.Contrast);
++    if not CurrentSession.FrameLogged then
++    begin
++      CurrentSession.FrameLogged := True;
++      LogGameMessage(gllInfo, 'robots', 'MatrixGame first frame presented');
++    end;
+     if Screenshot <> 0 then
+       try
+         SaveGameScreenshot(GameScene.Capture);
+--- a/source/resources/EC_HsFile.pas
++++ b/source/resources/EC_HsFile.pas
+@@ -275,10 +275,17 @@
+     Exit;
+   end;
+ 
++  {$IF defined(MATRIX_HOSTED) and (defined(SWITCH) or defined(SR_TEST_SDMC))}
++  // The host keeps these installed archives open while MatrixGame reads them.
++  // The Switch RTL drops the share flags. A writer can exclude even a stat()
++  // on the same file, because fsdev_stat opens a second read handle.
++  PackageHandle := FileOpen(NativeGamePath(PackagePath), fmOpenRead or fmShareDenyNone);
++  {$ELSE}
+   PackageHandle := FileOpen(NativeGamePath(PackagePath), fmOpenReadWrite or fmShareDenyNone);
+   // Installed packages can be read-only, including browser HTTP assets.
+   if PackageHandle = THandle(-1) then
+     PackageHandle := FileOpen(NativeGamePath(PackagePath), fmOpenRead or fmShareDenyNone);
++  {$ENDIF}
+   if PackageHandle = THandle(-1) then
+     raise Exception.Create('Error openning package file [READ]:' + PackagePath);
+   try
+--- /dev/null
++++ b/platform/switch/save.c
+@@ -0,0 +1,128 @@
++/* Publish saves on a device which can reject rename() and replacing a name.
++ * Only one TSaver runs at a time. Never discard an existing good slot before
++ * there is a backup, or delete an uncommitted source on failure. */
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#ifdef __SWITCH2__
++#include <switch.h>
++#endif
++
++static int failure(const char *action, const char *path) {
++    int code = errno ? errno : EIO;
++#ifdef __SWITCH2__
++    fprintf(stderr, "Save: %s %s errno=%d fsdev=%08x\n", action, path, code, fsdevGetLastResult());
++#else
++    fprintf(stderr, "Save: %s %s errno=%d\n", action, path, code);
++#endif
++    return code;
++}
++
++static int read_chunk(int fd, void *p, size_t n) {
++    unsigned char *buf = p;
++    while (n) {
++        ssize_t got = read(fd, buf, n);
++        if (got < 0 && errno == EINTR) continue;
++        if (got <= 0) return got < 0 ? errno : EIO;
++        buf += got;
++        n -= (size_t)got;
++    }
++    return 0;
++}
++
++/* Always create a new destination. Close and reopen before comparing to catch
++ * errors that surface only on the final flush. */
++static int copy_verified(const char *src, const char *dst) {
++    int in = open(src, O_RDONLY);
++    if (in < 0) return failure("open", src);
++    struct stat s;
++    int err = fstat(in, &s) ? errno : (s.st_size <= 0 ? EIO : 0);
++    int out = -1;
++    int created = 0;
++    unsigned char a[8192], b[8192];
++    if (!err) {
++        out = open(dst, O_WRONLY | O_CREAT | O_EXCL, 0666);
++        if (out < 0) err = failure("create", dst);
++        else created = 1;
++    }
++    for (int pass = 0; !err && pass < 2; ++pass) {
++        off_t left = s.st_size;
++        while (!err && left > 0) {
++            size_t count = left > (off_t)sizeof(a) ? sizeof(a) : (size_t)left;
++            err = read_chunk(in, a, count);
++            if (err) break;
++            if (pass) {
++                err = read_chunk(out, b, count);
++                if (!err && memcmp(a, b, count)) err = EIO;
++            } else {
++                size_t pos = 0;
++                while (pos < count) {
++                    ssize_t wrote = write(out, a+pos, count-pos);
++                    if (wrote < 0 && errno == EINTR) continue;
++                    if (wrote <= 0) { err = wrote < 0 ? errno : EIO; break; }
++                    pos += (size_t)wrote;
++                }
++            }
++            left -= (off_t)count;
++        }
++        if (close(out) && !err) err = errno;
++        out = -1;
++        if (!pass && !err) {
++            if (lseek(in, 0, SEEK_SET) < 0) err = errno;
++            else if ((out = open(dst, O_RDONLY)) < 0) err = errno;
++            else {
++                struct stat check;
++                if (fstat(out, &check) || check.st_size != s.st_size) err = EIO;
++            }
++        }
++    }
++    if (out >= 0) close(out);
++    close(in);
++    if (err && created) unlink(dst);
++    return err;
++}
++
++static int move_new(const char *src, const char *dst) {
++    if (rename(src, dst) == 0) return 0;
++    failure("rename, trying verified copy to", dst);
++    int err = copy_verified(src, dst);
++    if (err) return err;
++    if (unlink(src)) failure("retained verified duplicate", src);
++    return 0;
++}
++
++int sr_commit_save(const char *src, const char *dst, int keep_source) {
++    if (!src || !dst || !*src || !*dst || !strcmp(src, dst)) return EINVAL;
++    struct stat s;
++    if (stat(src, &s)) return failure("missing source", src);
++    if (!S_ISREG(s.st_mode) || s.st_size <= 0) return EIO;
++    int existed = stat(dst, &s) == 0;
++    if (!existed && errno != ENOENT) return failure("check", dst);
++    char backup[768];
++    if (existed) {
++        if (!S_ISREG(s.st_mode)) return EINVAL;
++        unsigned i;
++        for (i=0; i<100; ++i) {
++            int len = snprintf(backup, sizeof(backup), "%s.bak%u", dst, i);
++            if (len < 0 || (size_t)len >= sizeof(backup)) return ENAMETOOLONG;
++            if (stat(backup, &s) == 0) continue;
++            if (errno != ENOENT) return failure("check backup", backup);
++            break;
++        }
++        if (i==100) return EEXIST;
++        int err = move_new(dst, backup);
++        if (err) return err;
++    }
++    int err = keep_source ? copy_verified(src, dst) : move_new(src, dst);
++    if (err) {
++        fprintf(stderr, "Save: commit failed (%d), source preserved at %s\n", err, src);
++        if (existed && move_new(backup, dst))
++            fprintf(stderr, "Save: previous slot preserved at %s\n", backup);
++        return err;
++    }
++    if (existed && unlink(backup)) failure("retained previous slot", backup);
++    return 0;
++}
+--- a/source/game/aSaveLoad.pas
++++ b/source/game/aSaveLoad.pas
+@@ -115,8 +115,27 @@
+ var
+   MemorySnapshotGalaxy: TGalaxy = nil;
+ 
++{$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++function CommitSaveNative(SourcePath, TargetPath: PAnsiChar; KeepSource: LongInt): LongInt; cdecl; external name 'sr_commit_save';
++
++procedure CommitSave(const SourcePath, TargetPath: WideString; KeepSource: Boolean);
++var
++  SourceUTF8, TargetUTF8: UTF8String;
++  Code: LongInt;
++begin
++  SourceUTF8 := UTF8Encode(NativeGamePath(SourcePath));
++  TargetUTF8 := UTF8Encode(NativeGamePath(TargetPath));
++  Code := CommitSaveNative(PAnsiChar(SourceUTF8), PAnsiChar(TargetUTF8), Ord(KeepSource));
++  if Code <> 0 then
++    raise EInOutError.Create('Cannot commit ' + SourcePath + ' to ' + TargetPath + ' (errno ' + IntToStr(Code) + ')');
++end;
++{$ENDIF}
++
+ procedure TSaver.Execute;
+ var
++  {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++  KeepTemp: Boolean;
++  {$ENDIF}
+   F: TFileEC;
+   Size, I, Seed: Integer;
+   StartedAt: QWord;
+@@ -130,11 +149,23 @@
+     QuickName := SaveManagerScreen.GetQuickSavePath(1);
+     CreateDir(NativeGamePath(AnsiString(GetGameUserDirectory + 'Save')));
+     F := nil;
++    {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++    KeepTemp := False;
++    {$ENDIF}
+     try
+       F := TFileEC.Create;
+       TempName := GetGameUserDirectory + 'Save\save.tmp';
++      {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++      I := 0;
++      while FileExists(NativeGamePath(TempName)) do
++      begin
++        Inc(I);
++        TempName := GetGameUserDirectory + 'Save\save-' + IntToStr(I) + '.tmp';
++      end;
++      {$ELSE}
+       if FileExists(NativeGamePath(AnsiString(TempName))) then
+         SysUtils.DeleteFile(NativeGamePath(TempName));
++      {$ENDIF}
+       F.SetFileName(TempName);
+       F.CreateNew;
+       HeaderBuffer.SaveToFile(F);
+@@ -164,6 +195,9 @@
+       Size := FilmBuffer.DataSize;
+       F.WriteBuffer(FilmBuffer.Data, Size);
+       F.ReleaseHandle;
++      {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++      KeepTemp := True;
++      {$ENDIF}
+       SourceName := TempName;
+       TargetName := FileName;
+       if (FileName = QuickName) and (QuickSaveExtraSlots > 0) then
+@@ -176,16 +210,26 @@
+             OldName := Prefix + IntToWideString(I) + '.sav'
+           else
+             OldName := QuickName;
++          {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++          if FileExists(NativeGamePath(OldName)) then
++            CommitSave(OldName, NewName, True);
++          {$ELSE}
+           if FileExists(NativeGamePath(AnsiString(NewName))) then
+             SysUtils.DeleteFile(NativeGamePath(NewName));
+           RenameFile(NativeGamePath(OldName), NativeGamePath(NewName));
++          {$ENDIF}
+           NewName := OldName;
+         end;
+       end;
++      {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++      CommitSave(SourceName, TargetName, False);
++      KeepTemp := False;
++      {$ELSE}
+       if FileExists(NativeGamePath(AnsiString(TargetName))) then
+         SysUtils.DeleteFile(NativeGamePath(TargetName));
+       if not RenameFile(NativeGamePath(SourceName), NativeGamePath(TargetName)) then
+         RaiseLastOSError;
++      {$ENDIF}
+       LogGameMessage(
+           gllInfo,
+           'save',
+@@ -211,7 +255,11 @@
+     end;
+     if F <> nil then
+       F.Free;
++    {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++    if not KeepTemp and (TempName <> '') and FileExists(NativeGamePath(TempName)) then
++    {$ELSE}
+     if FileExists(NativeGamePath(AnsiString(TempName))) then
++    {$ENDIF}
+       SysUtils.DeleteFile(NativeGamePath(TempName));
+     if HeaderBuffer <> nil then
+       HeaderBuffer.Free;
+--- a/source/screens/fSaveManager.pas
++++ b/source/screens/fSaveManager.pas
+@@ -584,11 +584,13 @@
+ begin
+   if SelectedSlot >= 0 then
+   begin
++    {$IF not defined(SWITCH) and not defined(SR_TEST_SDMC)}
+     if not IsSlotEmpty(SelectedSlot) then
+     begin
+       SysUtils.DeleteFile(NativeGamePath(AnsiString(PSMSlot(Slots[SelectedSlot]).FileName)));
+       PSMSlot(Slots[SelectedSlot]).FileName := '';
+     end;
++    {$ENDIF}
+     FileName := TrimWideString((GetByName('Slot' + IntToStr(SelectedSlot) + 'Edit') as TEditGI).Text);
+     if FileName = '' then
+       SetFocusedControl(GetByName('Slot' + IntToStr(SelectedSlot) + 'Edit'))
+@@ -596,11 +598,25 @@
+     begin
+       Description := FileName;
+       FileName := RemoveWideStringChars(FileName, '<>"/\:');
++      {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++      // Keep localized titles in the save header, with a portable short disk name.
++      // Reusing a slot must not delete its last good contents before writing.
++      SuffixIndex := 0;
++      if not IsSlotEmpty(SelectedSlot) then
++        FileName := PSMSlot(Slots[SelectedSlot]).FileName
++      else
++      begin
++        FileName := TrimWideString(Copy(RemoveWideStringChars(TransliterateCyrillicToLatin(FileName), '*?|'), 1, 80));
++        if FileName = '' then FileName := 'Ranger';
++        FileName := BuildUniqueSavePath(GetGameUserDirectory + 'Save\SR-' + FileName + '.sav', SuffixIndex);
++      end;
++      {$ELSE}
+       if RunningUnderWine
+           or ((UserSettingsConfig.CountParams('TransliterateSaveNames') > 0)
+               and ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('TransliterateSaveNames')))) then
+         FileName := TransliterateCyrillicToLatin(FileName);
+       FileName := BuildUniqueSavePath(GetGameUserDirectory + 'Save\' + FileName + '.sav', SuffixIndex);
++      {$ENDIF}
+       if SuffixIndex > 0 then
+         Description := Description + ' (' + IntToStr(SuffixIndex) + ')';
+       Saved := SaveGameToFile(FileName, Description);
+@@ -1110,7 +1126,11 @@
+             begin
+               raise EAbort.Create('Err');
+             end;
+-            if (Slot.FileName = AutoPath) or RunningUnderWine then
++            if (Slot.FileName = AutoPath) or RunningUnderWine
++                {$IF defined(SWITCH) or defined(SR_TEST_SDMC)}
++                or (Copy(Slot.DisplayName, 1, 3) = 'SR-')
++                {$ENDIF}
++            then
+               Slot.DisplayName := FileObject.ReadWideString
+             else
+               FileObject.ReadWideString;
+--- a/source/game/Robot.pas
++++ b/source/game/Robot.pas
+@@ -313,12 +313,14 @@
+ function TryRunQuest(const Request: TPlanetBattleRequest; out Battle: TPlanetBattleResult): Boolean;
+ begin
+   Battle := Default(TPlanetBattleResult);
++  {$IFNDEF SWITCH}
+   // Only an active SDL fallback grants an automatic campaign win.
+   if not GameGpuActive and (GameSDLRenderer <> nil) then
+   begin
+     Battle.Outcome := pboVictory;
+     Exit(True);
+   end;
++  {$ENDIF}
+   try
+     Battle := RunRobotBattle(Request);
+     Result := True;

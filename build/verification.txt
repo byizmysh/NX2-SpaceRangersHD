@@ -1,0 +1,4 @@
+NX2-SpaceRangetsHD 31140743 bytes build ID dce8340fef0cbc44dfe5b409e9f3d06203865c71
+SHA256 93e9aa667aac4cc793d03a063d3af655b2d8cc801ee0329c23355679477a90db
+PASS  ELF64 AArch64 PIE, static link, load bytes, BSS, NRO segments, MOD0, ASET, icon.jpg, NACP 0.5, save handler
+Archives libEGL.a libMatrixHosted.a libSDL2.a libc.a libg.a libgcc.a libjpeg.a libm.a libogg.a libounce.a libouncevk-gl.a libpng.a libpthread.a libsr_gpu.a libstdc++.a libsysbase.a libvorbis.a libvorbisenc.a libvorbisfile.a libz.a
