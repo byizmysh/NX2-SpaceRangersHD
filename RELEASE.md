@@ -4,13 +4,7 @@ Play Space Rangers HD: A War Apart on Switch 2 with an ARM64 homebrew build that
 
 **Download `NX2-SpaceRangersHD-v0.5.zip` from the release assets.** You need a Switch 2 homebrew environment that supports libounce and your own Steam installation of app 214730, build 20648864. The ZIP contains the NRO and setup tools. It does not contain Steam game data.
 
-[Installation and controls](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md) · [Build guide](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/BUILD.md)
-
-## License and credits
-
-The original Switch 2 contributions are available under [GNU GPL version 2 or later](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/LICENSE). The game, recovered code and third-party libraries retain their own terms. See [license scope](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/LICENSING.md), [authors](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md#authors) and [third-party notices](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/licenses/NOTICE.md).
-
-This 0.5 package corrects the name in the homebrew menu and updates the credits, license files and checksums. The game code and save paths are unchanged. If you have the first 0.5 package, use the new ZIP and its matching checksum together.
+[Installation and controls](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md) · [Build guide](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/BUILD.md) · [Libraries and licenses](https://github.com/byizmysh/NX2-SpaceRangersHD/blob/v0.5/README.md#libraries)
 
 ## Included in 0.5
 
